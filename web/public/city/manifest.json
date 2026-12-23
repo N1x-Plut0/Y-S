@@ -1,0 +1,71 @@
+{
+ "origin_utm54n": [
+  631587.0,
+  5201921.0
+ ],
+ "tile": 500,
+ "half": 500,
+ "tiles": [
+  {
+   "file": "tile_-1_-1.glb",
+   "pos": [
+    -250.0,
+    0,
+    250.0
+   ],
+   "buildings": 58,
+   "tris": 40800
+  },
+  {
+   "file": "tile_-1_0.glb",
+   "pos": [
+    -250.0,
+    0,
+    -250.0
+   ],
+   "buildings": 77,
+   "tris": 70597
+  },
+  {
+   "file": "tile_0_-1.glb",
+   "pos": [
+    250.0,
+    0,
+    250.0
+   ],
+   "buildings": 67,
+   "tris": 104742
+  },
+  {
+   "file": "tile_0_0.glb",
+   "pos": [
+    250.0,
+    0,
+    -250.0
+   ],
+   "buildings": 115,
+   "tris": 76096
+  }
+ ],
+ "models": {
+  "tree_a": 1276,
+  "tree_b": 1336,
+  "tree_c": 1196,
+  "fir": 512,
+  "tree_a_low": 104,
+  "tree_b_low": 112,
+  "tree_c_low": 92,
+  "fir_low": 160,
+  "lamp": 114,
+  "bench": 100,
+  "bin": 60,
+  "stop": 134,
+  "signal": 70,
+  "statue": 8272
+ },
+ "spawn": [
+  15.0,
+  0.6021240234374994,
+  -12.0
+ ]
+}

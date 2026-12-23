@@ -1,0 +1,25 @@
+{
+  "name": "yuzhno-sakhalinsk-walk",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pack": "node tools/pack.mjs",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node tools/test-walk.mjs desktop && node tools/test-walk.mjs phone",
+    "preview": "vite preview --port 4173"
+  },
+  "dependencies": {
+    "three": "^0.188.0",
+    "three-mesh-bvh": "^0.10.1"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/three": "^0.188.0",
+    "gltf-validator": "^2.0.0-dev.3.10",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

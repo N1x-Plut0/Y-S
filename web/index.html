@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Южно-Сахалинск: прогулка</title>
+<meta name="claude:search" content="Трёхмерная прогулка по кварталу вокруг площади Ленина в Южно-Сахалинске, построенная по открытым картографическим данным. Можно ходить, бегать и прыгать, переключать вид от первого и третьего лица с клавиатуры или на телефоне.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="view" aria-label="Трёхмерный вид города"></canvas>
+<div id="hud" hidden>
+  <div id="place"><strong id="street"></strong><span id="district">Южно-Сахалинск</span></div>
+  <div id="stats" aria-hidden="true"></div>
+  <nav id="tools">
+    <button id="b-cam" type="button">Вид <kbd>V</kbd></button>
+    <button id="b-menu" type="button">Меню <kbd>M</kbd></button>
+  </nav>
+  <div id="note" role="status"></div>
+  <div id="stick"><i></i></div>
+  <div id="pads"><button id="b-run" type="button">Бег</button><button id="b-jump" type="button">Прыжок</button></div>
+</div>
+<section id="cover">
+  <div class="panel">
+    <h1>Южно-Сахалинск</h1>
+    <p id="lead">Квартал вокруг площади Ленина</p>
+    <div id="bar"><i></i></div>
+    <p id="state">Загружаю город…</p>
+    <button id="go" type="button" hidden>Гулять</button>
+    <dl id="keys">
+      <div><dt>W A S D</dt><dd>идти</dd></div><div><dt>Shift</dt><dd>бежать</dd></div>
+      <div><dt>Пробел</dt><dd>прыжок</dd></div><div><dt>Мышь</dt><dd>смотреть</dd></div>
+      <div><dt>V</dt><dd>сменить вид</dd></div><div><dt>M</dt><dd>меню</dd></div>
+    </dl>
+    <p id="touch">Левый палец ведёт, правый поворачивает взгляд.</p>
+    <fieldset id="quality"><legend>Качество</legend>
+      <label><input type="radio" name="q" id="q-low" value="low">Низкое</label>
+      <label><input type="radio" name="q" id="q-mid" value="mid">Среднее</label>
+      <label><input type="radio" name="q" id="q-high" value="high">Высокое</label>
+    </fieldset>
+    <p id="credit">Данные: © OpenStreetMap contributors, Overture Maps Foundation (ODbL). Рельеф: Copernicus DEM © DLR e.V., Airbus Defence and Space, предоставлено ЕС и ESA.</p>
+  </div>
+</section>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
