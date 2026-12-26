@@ -59,7 +59,7 @@ def _cards(B, mat, pts, size, r, center, spread, droop=0.):
            np.repeat(n, 6, 0).reshape(-1, 3, 3), color=(1, 1, 1))
 
 
-def broadleaf(seed, height, crown, cards, size, bark=(1, 1, 1), low=False):
+def broadleaf(seed, height, crown, cards, size, bark=(1, 1, 1), low=False, wood="bark"):
     r = np.random.default_rng(seed)
     B = Builder()
     tips = []
@@ -74,7 +74,7 @@ def broadleaf(seed, height, crown, cards, size, bark=(1, 1, 1), low=False):
             path.append(p); radii.append(rad * (1 - .45 * (i + 1) / n))
             if depth: tips.append(p)
         if not low or depth < 1:
-            tube(B, "bark", path, radii, 8 - 2 * depth if not low else 4, bark, cap=False)
+            tube(B, wood, path, radii, 8 - 2 * depth if not low else 4, bark, cap=False)
         if depth < 2:
             k = 6 if depth == 0 else 4
             for j in range(k):
@@ -98,7 +98,7 @@ def broadleaf(seed, height, crown, cards, size, bark=(1, 1, 1), low=False):
     return B
 
 
-def conifer(seed, height, low=False):
+def conifer(seed, height, low=False, leaf="leaf_fir"):
     r = np.random.default_rng(seed)
     B = Builder()
     tube(B, "bark", [UP * -.2, UP * height * .5, UP * height * .98], [height * .017, height * .01, .02],
@@ -122,7 +122,7 @@ def conifer(seed, height, low=False):
     q, n = np.array(q), np.array(n)
     ix = [0, 1, 2, 0, 2, 3]
     uv = np.tile(np.array([[0, 0], [1, 0], [1, 1], [0, 1.]])[ix], (len(q), 1, 1))
-    B.tris("leaf_fir", q[:, ix].reshape(-1, 3, 3), uv.reshape(-1, 3, 2),
+    B.tris(leaf, q[:, ix].reshape(-1, 3, 3), uv.reshape(-1, 3, 2),
            np.repeat(n, 6, 0).reshape(-1, 3, 3))
     return B
 
@@ -189,12 +189,14 @@ def signal():
 
 
 MODELS = {
-    "tree_a": lambda: broadleaf(3, 9.5, 6.5, 210, 1.7),
-    "tree_b": lambda: broadleaf(8, 12.5, 6.8, 240, 1.9, (1.5, 1.5, 1.45)),
-    "tree_c": lambda: broadleaf(14, 6.2, 4.8, 170, 1.35, (.9, .75, .7)),
+    "tree_a": lambda: broadleaf(3, 9.5, 6.5, 430, 1.2),
+    "tree_b": lambda: broadleaf(8, 12.5, 6.8, 480, 1.3, wood="birch"),
+    "tree_c": lambda: broadleaf(14, 6.2, 4.8, 340, .95, (.9, .75, .7)),
     "fir": lambda: conifer(5, 11),
+    "fir_blue": lambda: conifer(9, 9.5, leaf="leaf_blue"),
+    "fir_blue_low": lambda: conifer(9, 9.5, True, "leaf_blue"),
     "tree_a_low": lambda: broadleaf(3, 9.5, 6.5, 36, 3.4, low=True),
-    "tree_b_low": lambda: broadleaf(8, 12.5, 6.8, 40, 3.7, (1.5, 1.5, 1.45), True),
+    "tree_b_low": lambda: broadleaf(8, 12.5, 6.8, 40, 3.7, low=True, wood="birch"),
     "tree_c_low": lambda: broadleaf(14, 6.2, 4.8, 30, 2.6, (.9, .75, .7), True),
     "fir_low": lambda: conifer(5, 11, True),
     "lamp": lamp, "bench": bench, "bin": bin_, "stop": stop, "signal": signal,
@@ -231,6 +233,7 @@ def place(L, G, T, area, buildings):
 
     def tree(x, y, park=False, gap=3.):
         k = r.choice(["tree_a", "tree_b", "tree_c", "fir"], p=[.34, .24, .26, .16] if park else [.42, .28, .24, .06])
+        if np.hypot(x, y) < 130 and r.random() < .22: k = "fir_blue"  # голубые ели в центре
         return add(k, x, y, r.uniform(0, 6.28), r.uniform(.78, 1.18), gap)
 
     lp, lg = L["land"]
@@ -303,6 +306,6 @@ def place(L, G, T, area, buildings):
                         break
     # деревья не должны расти сквозь фонари и остановки
     hard = np.array([o[:2] for k in ("lamp", "stop", "signal") for o in out[k]])
-    for k in ("tree_a", "tree_b", "tree_c", "fir"):
+    for k in ("tree_a", "tree_b", "tree_c", "fir", "fir_blue"):
         out[k] = [o for o in out[k] if np.min(np.hypot(*(hard - o[:2]).T)) > 2.4]
     return out

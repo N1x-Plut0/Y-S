@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { Input, press } from './input'
 import { Materials, uniforms, type Quality } from './materials'
 import { Player } from './player'
+import { light } from './light'
+import { Post } from './post'
 import { Sky } from './sky'
 import { World } from './world'
 
@@ -11,6 +13,7 @@ const store = {
   set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* хранилище закрыто */ } },
 }
 const BASE = './city/'
+const EXPOSURE = .9
 const coarse = matchMedia('(pointer: coarse)').matches
 const saved = store.get('quality')
 const quality: Quality = saved === 'low' || saved === 'mid' || saved === 'high' ? saved : coarse ? 'low' : 'mid'
@@ -20,21 +23,24 @@ function fail(text: string) { $('state').textContent = text; $('bar').hidden = t
 async function start() {
   const canvas = $<HTMLCanvasElement>('view')
   let renderer: THREE.WebGLRenderer
-  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }) }
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'low', powerPreference: 'high-performance' }) }
   catch { fail('Браузер не дал доступ к трёхмерной графике (WebGL 2). Попробуйте другой браузер или включите аппаратное ускорение.'); return }
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = .92
+  renderer.toneMapping = THREE.CustomToneMapping
+  renderer.toneMappingExposure = 1
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   const ratio = Math.min(devicePixelRatio, { low: 1, mid: 1.5, high: 2 }[quality])
   renderer.setPixelRatio(ratio)
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(68, 1, .1, 14000)
+  const post = quality === 'low' ? null : new Post(renderer, scene, camera, quality)
+  const draw = () => { if (post) return post.render(); renderer.render(scene, camera); return { ...renderer.info.render } }
   const resize = () => {
     renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = innerWidth / innerHeight
     camera.fov = camera.aspect < 1 ? 78 : 66
     camera.updateProjectionMatrix()
+    post?.resize(innerWidth, innerHeight)
   }
   addEventListener('resize', resize)
   resize()
@@ -82,14 +88,15 @@ async function start() {
   })
 
   const note = $('note')
-  const look = new THREE.Vector3()
   let clock = performance.now(), frames = 0, since = clock, slow = 0
   const tick = (dt: number) => {
     player.update(dt)
     uniforms.uTime.value += dt
     world.update(player.pos)
-    camera.getWorldDirection(look).setY(0).normalize()
-    sky.follow(player.pos, look)
+    sky.update(dt, camera)
+    // глаз привыкает к тени и к открытому месту
+    const want = EXPOSURE * (1.32 - .32 * world.openness(player.pos))
+    renderer.toneMappingExposure += (want - renderer.toneMappingExposure) * (dt ? 1 - Math.exp(-dt * 1.4) : 1)
     const over = player.edge ? 'Дальше город откроется на одном из следующих этапов' : ''
     if (over && note.textContent !== over) note.textContent = over
     note.classList.toggle('on', !!over)
@@ -99,7 +106,7 @@ async function start() {
     clock = now
     if (!manual) {
       if (!paused || !ready) tick(ready ? dt : 0)
-      renderer.render(scene, camera)
+      draw()
     }
     frames++
     if (now - since > 500) {
@@ -115,7 +122,7 @@ async function start() {
   let manual = false
   renderer.setAnimationLoop(frame)
   tick(0)
-  renderer.render(scene, camera)
+  draw()
   bar.style.width = '100%'
   $('state').textContent = failed.length ? `Город готов, но не загрузилось файлов: ${failed.length}` : 'Город готов'
   $('go').hidden = false
@@ -126,7 +133,7 @@ async function start() {
     player, world, renderer, camera, input, scene, menu, failed,
     manual(v: boolean) { manual = v },
     steps(n: number, dt = 1 / 60) { for (let i = 0; i < n; i++) tick(dt) },
-    draw() { tick(0); renderer.render(scene, camera); return renderer.info.render },
+    draw() { tick(0); return draw() }, raw: draw, sky, light,
   } })
 }
 start()

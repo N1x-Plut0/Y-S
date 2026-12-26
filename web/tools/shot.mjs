@@ -27,7 +27,7 @@ export async function open({ phone = false, w = 1280, h = 720, quality } = {}) {
 if (process.argv[1].endsWith('shot.mjs')) {
   const [dir, ...views] = process.argv.slice(2)
   const t0 = Date.now()
-  const { page, errors, close } = await open()
+  const { page, errors, close } = await open({ quality: process.env.QUALITY })
   console.log('загрузка', Date.now() - t0, 'мс')
   await page.evaluate(() => { game.menu(false); game.manual(true) })
   for (const v of views) {
@@ -39,8 +39,9 @@ if (process.argv[1].endsWith('shot.mjs')) {
       const y = p.down(p.pos, 90) ?? 0
       p.pos.y = y; p.yaw = +yaw; p.pitch = +pitch; p.first = !!first; p.avatar.root.rotation.y = +yaw
       game.steps(12)
-      if (+h) { const c = game.camera; game.world.update(p.pos); c.position.set(+x, y + +h, +z); game.renderer.render(game.scene, c) }
-      const i = +h ? game.renderer.info.render : game.draw()
+      let hi = null
+      if (+h) { const c = game.camera; game.world.update(p.pos); c.position.set(+x, y + +h, +z); hi = game.raw() }
+      const i = hi ?? game.draw()
       return { img: game.renderer.domElement.toDataURL('image/jpeg', .9), y: +p.pos.y.toFixed(2), g: p.grounded, calls: i.calls, tris: i.triangles }
     }, a)
     await writeFile(`${dir}/${name}.jpg`, Buffer.from(info.img.split(',')[1], 'base64'))

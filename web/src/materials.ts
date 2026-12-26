@@ -1,8 +1,9 @@
 import * as THREE from 'three'
+import { patch } from './light'
 
 export type Quality = 'low' | 'mid' | 'high'
 const FACADE = new Set(['panel', 'brick', 'plaster', 'office', 'siding', 'metal', 'shop', 'blank'])
-const GROUND = new Set(['asphalt', 'paving', 'plaza', 'grass', 'yard', 'gravel', 'sleepers', 'bitumen', 'roofmetal', 'concrete', 'bark'])
+const GROUND = new Set(['asphalt', 'paving', 'plaza', 'grass', 'yard', 'gravel', 'sleepers', 'bitumen', 'roofmetal', 'concrete', 'bark', 'birch'])
 
 /** Общие параметры окружения: сюда на этапе 3 добавятся сезон и погода. */
 export const uniforms = { uTime: { value: 0 }, uNight: { value: 0 } }
@@ -13,12 +14,16 @@ export class Materials {
   constructor(private base: string, manager: THREE.LoadingManager, private aniso: number, private quality: Quality) {
     this.loader = new THREE.TextureLoader(manager)
   }
+  private files = new Map<string, THREE.Texture>()
   private tex(file: string, color = false) {
+    const old = this.files.get(file)
+    if (old) return old
     const t = this.loader.load(`${this.base}tex/${file}.webp`)
     t.wrapS = t.wrapT = THREE.RepeatWrapping
     t.flipY = false
     t.anisotropy = this.aniso
     if (color) t.colorSpace = THREE.SRGBColorSpace
+    this.files.set(file, t)
     return t
   }
   get(name: string): THREE.Material {
@@ -29,17 +34,19 @@ export class Materials {
   private make(name: string): THREE.Material {
     if (FACADE.has(name)) return this.facade(name)
     if (name.startsWith('leaf')) return this.leaf(name)
-    const S = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ vertexColors: true, ...p })
+    const S = (p: THREE.MeshStandardMaterialParameters) => patch(new THREE.MeshStandardMaterial({ vertexColors: true, ...p }), 'std')
     switch (name) {
       case 'paint': return S({ roughness: .7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
       case 'steel': return S({ roughness: .45, metalness: .35 })
-      case 'glass': return S({ color: 0x93a7b3, roughness: .08, metalness: .75, side: THREE.DoubleSide })
+      case 'glass': return S({ color: 0x5b666c, roughness: .06, metalness: .8, side: THREE.DoubleSide })
       case 'water': return S({ color: 0x2f5560, roughness: .05, metalness: .3, vertexColors: false })
       case 'lamp': return S({ color: 0xf4f0e0, emissive: 0xfff0cc, emissiveIntensity: .1, vertexColors: false })
       case 'signal': return S({ roughness: .4 })
       case 'far': return S({ roughness: 1 })
+      case 'walk': { const m = this.ground('asphalt'); m.color.setScalar(1.55); return m }
+      case 'fence': return this.fence()
       case 'court': { const m = this.ground('asphalt'); m.color.set(0xb86a4a); return m }
-      case 'bronze': return new THREE.MeshStandardMaterial({ color: 0x4a4238, roughness: .42, metalness: .75 })
+      case 'bronze': return S({ color: 0x4a4238, roughness: .42, metalness: .75, vertexColors: false })
       case 'skin': return S({ roughness: .6 })
       case 'hair': return S({ roughness: .55 })
       case 'eye': return S({ roughness: .2 })
@@ -55,18 +62,23 @@ export class Materials {
       normalMap: this.quality === 'low' ? null : this.tex(name + '_n'),
     })
     // крупные пятна поверх плитки: повтор текстуры не бросается в глаза
-    m.customProgramCacheKey = () => name
-    if (['grass', 'yard', 'asphalt', 'paving', 'plaza', 'gravel'].includes(name))
-      m.onBeforeCompile = s => {
+    const wide = ['grass', 'yard', 'asphalt', 'paving', 'plaza', 'gravel'].includes(name)
+    return patch(m, 'ground-' + (wide ? name : 'plain'), s => {
+        if (!wide) return
         s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
           vec2 turn = mat2(.8, .6, -.6, .8) * vMapUv;
           float sw = smoothstep(.35, .65, .5 + .5 * sin(vMapUv.x * .83 + 1.7 * sin(vMapUv.y * .61)) * cos(vMapUv.y * .71 + 1.3 * sin(vMapUv.x * .47)));
           ${['grass', 'yard'].includes(name) ? 'diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map, turn * .73 + .37).rgb, sw);' : ''}
           vec3 mac = texture2D(map, turn * .137).rgb;
           vec3 avg = textureLod(map, vMapUv, 12.).rgb;
-          diffuseColor.rgb *= mix(vec3(1.), clamp(mac / max(avg, vec3(.01)), .5, 1.7), .55);`)
-      }
-    return m
+          diffuseColor.rgb *= mix(vec3(1.), clamp(mac / max(avg, vec3(.01)), .5, 1.7), .55);
+          ${name === 'asphalt' ? `// ямочный ремонт: прямоугольные заплатки свежего асфальта
+          vec2 cel = turn * vec2(.62, .9), id = floor(cel), f = fract(cel);
+          vec3 h = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 371.9)))) * 4375.5);
+          vec2 hs = .12 + .3 * h.yz, dd = abs(f - .5) - hs;
+          float edge = max(dd.x, dd.y);
+          if (h.x > .86) diffuseColor.rgb *= mix(1., edge > -.012 ? .5 : .74, step(edge, 0.));` : ''}`)
+    })
   }
   private facade(name: string) {
     const map = this.tex(name + '_c', true)
@@ -78,8 +90,7 @@ export class Materials {
       normalMap: this.quality === 'low' ? null : fit(this.tex(name + '_n')),
     })
     const mask = this.tex(name + '_m')
-    m.customProgramCacheKey = () => name === 'shop' ? 'shop' : 'facade'
-    m.onBeforeCompile = s => {
+    return patch(m, name === 'shop' ? 'shop' : 'facade', s => {
       s.uniforms.uMask = { value: mask }
       s.uniforms.uNight = uniforms.uNight
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
@@ -97,18 +108,20 @@ export class Materials {
           ${name === 'shop' ? `// вывеска есть не над каждой витриной
           if (fract(vCell.y) > .765 && rnd > .3) { diffuseColor.rgb = vec3(.62); fm = vec4(0., .8, 1., 1.); }` : ''}
           diffuseColor.rgb *= mix(vec3(1.), vColor.rgb, fm.b);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (.6 + 1.6 * rnd) + vec3(.16, .19, .22), fm.r);`)
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (.5 + 1.3 * rnd) + vec3(.13, .14, .145), fm.r);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          // стёкла стоят чуть вразнобой, поэтому отражения ломаются от окна к окну
+          normal = normalize(normal + fm.r * .05 * (vec3(rnd, fract(rnd * 7.3), fract(rnd * 13.7)) - .5));`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(fm.g, .07, fm.r);')
-        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = fm.r * .62;')
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = fm.r * .85;')
         .replace('#include <emissivemap_fragment>', `
           totalEmissiveRadiance += uNight * fm.r * step(.45, rnd) * mix(vec3(1., .62, .28), vec3(.85, .9, 1.), step(.86, rnd)) * (.5 + rnd);`)
-    }
-    return m
+    })
   }
   private leaf(name: string) {
     const map = this.tex(name, true)
     const m = new THREE.MeshStandardMaterial({ map, alphaTest: .42, side: THREE.DoubleSide, roughness: .85 })
-    m.onBeforeCompile = s => {
+    return patch(m, 'leaf', s => {
       s.uniforms.uTime = uniforms.uTime
       s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
           #ifdef USE_INSTANCING
@@ -128,7 +141,10 @@ export class Materials {
           float lod = max(0., .5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
           diffuseColor.a *= 1. + lod * .28;
           #include <alphatest_fragment>`)
-    }
-    return m
+    }, true)
+  }
+  private fence() {
+    const m = new THREE.MeshStandardMaterial({ map: this.tex('fence', true), alphaTest: .5, side: THREE.DoubleSide, roughness: .6, metalness: .2 })
+    return patch(m, 'fence')
   }
 }

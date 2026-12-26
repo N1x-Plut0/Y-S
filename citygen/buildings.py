@@ -5,20 +5,23 @@ import numpy as np
 import shapely
 from shapely.geometry.polygon import orient
 
+from . import overrides
 from .mesh import polygons, triangulate
 
 # материал: ширина пролёта с окном, высота этажа
 STYLE = {"panel": (3.0, 2.8), "brick": (3.0, 2.8), "plaster": (3.2, 3.3), "office": (3.0, 3.4),
          "siding": (3.4, 2.8), "metal": (4.0, 3.5), "shop": (3.2, 3.6)}
 PAINT = {
-    "panel": ["#d9d2c3", "#e3c9a2", "#c9d3d6", "#d8b79a", "#cfd6c4", "#e6e1d6", "#b9c7d4", "#e0a98a"],
-    "brick": ["#c98a6b", "#e2dccf", "#b9745a", "#d9c7a8", "#d6d0c6"],
-    "plaster": ["#e3c78f", "#e6d8bd", "#d9a78a", "#cdd6c9", "#e8dcc6", "#c6d0d8", "#dfc0a8"],
+    "panel": ["#cdc8bc", "#d6c6a8", "#c3c9ca", "#cdb59c", "#d8d4ca", "#c9c6bd", "#b7c0c6", "#d2b08f"],
+    "brick": ["#b98468", "#d8d2c5", "#a96f58", "#cdbd9f", "#cbc6bb"],
+    "plaster": ["#d8c08f", "#dccfb5", "#cda389", "#c6cdc0", "#ddd2bd", "#c0c8ce", "#d3b8a2"],
     "office": ["#c9ccce", "#8e979d", "#dcd8d0", "#a88c78", "#6f7f8c"],
     "siding": ["#e4dcc6", "#c7d2c0", "#b8c9d6", "#d9b48f", "#e8e6e0", "#a9b98f"],
     "metal": ["#b9c0c4", "#8fa3b0", "#a9b7a2", "#c9bfa8", "#7d8c99"],
 }
 ROOF = ["#7a3b32", "#3d5a48", "#5b6670", "#6d4a3a", "#8a8f93", "#2f4a63"]
+SHOPS = set()  # id зданий с настоящими магазинами и кафе, заполняет specs()
+TRADE = ("store", "shop", "cafe", "restaurant", "food", "eatery", "bar", "pharmacy", "bank", "bakery", "beauty", "market")
 MONUMENTS = ["В.И.Ленину"]  # в данных это контур здания, ставим памятник
 GLAZED = ["apartments", "residential", "dormitory"]
 
@@ -73,9 +76,13 @@ class Spec:
         self.p, self.poly, self.r = merged, orient(poly), r
         self.id = base["id"]
         A = poly.area
+        fix = overrides.of(self.id)
         self.floors, self.known = floors_of(merged, A)
+        if "floors" in fix and not parent: self.floors = fix["floors"]
         self.style = style_of(merged, floors_of(base, A)[0] if parent else self.floors, A, r)
+        self.style = fix.get("style", self.style)
         self.color = rgb(PAINT[self.style][r.integers(len(PAINT[self.style]))])
+        if "paint" in fix: self.color = rgb(fix["paint"])
         self.roofc = rgb(ROOF[r.integers(len(ROOF))])
         self.seed = float(r.integers(1, 4096))
         fh = STYLE[self.style][1]
@@ -86,18 +93,21 @@ class Spec:
             self.min = float(merged["min_height"])
         elif merged.get("min_floor"):
             self.min = self.plinth + merged["min_floor"] * fh
-        self.h = float(merged["height"]) if merged.get("height") else self.plinth + self.floors * fh
+        # высота, в которую не помещаются этажи, это ошибка данных
+        low = merged.get("height") and merged.get("num_floors") and merged["height"] < 2.4 * merged["num_floors"]
+        self.h = float(merged["height"]) if merged.get("height") and not low else self.plinth + self.floors * fh
         self.h = max(self.h, self.min + .5)
         xy = shapely.get_coordinates(poly)
         z = terrain.height(xy[:, 0], xy[:, 1])
         self.z0, self.zmin = float(z.max()) + .12, float(z.min())
         area_r = shapely.minimum_rotated_rectangle(poly)
         self.rect = area_r if poly.area / max(area_r.area, .1) > .86 and not poly.interiors else None
-        shop = base.get("class") in ("retail", "commercial") or (
-            base.get("class") == "apartments" and r.random() < .28)
+        shop = fix.get("shop", base.get("class") == "retail" or self.id in SHOPS)
         self.shop = shop and self.min == 0 and self.style in ("plaster", "brick", "panel") and self.floors > 0 and A > 60
-        pitched = self.style == "siding" or (self.style in ("plaster", "brick") and self.floors <= 5 and r.random() < .75)
+        pitched = self.style == "siding" or (self.style in ("plaster", "brick", "panel") and self.floors <= 5 and r.random() < .75)
         shape = merged.get("roof_shape")
+        if "pitched" in fix: pitched = fix["pitched"]
+        self.road = None  # ближайшая улица: витрины к ней, подъезды от неё
         self.pitched = self.rect is not None and shape != "flat" and self.min == 0 and not (parent and A < 40) \
             and (shape in ("gabled", "hipped") or pitched) and A < 2500
         self.gabled = shape == "gabled" or (shape is None and self.style == "siding")
@@ -110,6 +120,11 @@ def specs(L, terrain, area):
     tree = shapely.STRtree(pg)
     out = []
     ok = shapely.within(shapely.centroid(bg), area)
+    if "place" in L:
+        pl, pt = L["place"]
+        k = [i for i, p in enumerate(pl) if any(t in (p.get("basic_category") or "") for t in TRADE)]
+        b, _ = shapely.STRtree(pt[k]).query(bg, "dwithin", 4.)
+        SHOPS.update(bp[i]["id"] for i in b)
     for p, g in zip(np.array(bp, object)[ok], bg[ok]):
         if p["is_underground"] or (p["names"] or {}).get("primary") in MONUMENTS:
             continue
@@ -187,10 +202,16 @@ def build(B, S, detail=True, col=None):
     rows = [(S.style, start, top, 0., float(nf))]
     if S.shop and nf >= 1 and detail is not None:
         cut = start + body / nf
-        rows = [("shop", start, cut, 0., 1.)] + ([(S.style, cut, top, 1., float(nf))] if nf > 1 else [])
-    for mat, zl, zh, v0, v1 in rows:
+        front = _front(S, ea, eb)
+        rows = [("shop", start, cut, 0., 1.), (S.style, start, cut, 0., 1.)] \
+            + ([(S.style, cut, top, 1., float(nf))] if nf > 1 else [])
+    for i, (mat, zl, zh, v0, v1) in enumerate(rows):
         w = ~blank
+        if len(rows) > 1 and i < 2:
+            w = w & (front if i == 0 else ~front)
         _walls(B, mat, ea[w], eb[w], zl, zh, (u0[w], v0), (u1[w], v1), S)
+        if mat == "shop":
+            continue
         w = blank
         k = ln[w] / 12
         _walls(B, "blank", ea[w], eb[w], zl, zh, (k * 0, zl / 11.2), (k, zh / 11.2), S)
@@ -210,11 +231,34 @@ def build(B, S, detail=True, col=None):
         _flat_roof(B, S, top, .5 if S.floors > 1 else .3, detail)
     if not detail:
         return
+    if S.pitched and S.style != "siding" and S.h > 5:
+        _downpipes(B, S, top)
     if S.style == "plaster" and S.floors >= 2 and not S.pitched:
         _cornice(B, S, top - .15, .35, .3)
     if S.min == 0 and S.style in ("panel", "brick", "plaster") and S.p.get("class") in GLAZED:
         _balconies(B, S, ea, eb, ln, n, blank, start, body / nf, nf)
         _entrances(B, S, ea, eb, ln, z)
+
+
+def _front(S, ea, eb):
+    """Какие стены смотрят на ближайшую улицу."""
+    if S.road is None:
+        return np.ones(len(ea), bool)
+    d = eb - ea
+    out = np.stack([d[:, 1], -d[:, 0]], 1) / np.linalg.norm(d, axis=1)[:, None]
+    m = (ea + eb) / 2
+    to = shapely.get_coordinates(shapely.line_interpolate_point(
+        shapely.shortest_line(shapely.points(m), S.road), 1, normalized=True)) - m
+    return (to * out).sum(1) > .5 * np.linalg.norm(to, axis=1)
+
+
+def _downpipes(B, S, top):
+    """Водосточные трубы по углам дома со скатной крышей."""
+    p = np.asarray(S.rect.exterior.coords)[:4]
+    c = p.mean(0)
+    for q in p:
+        o = q + (q - c) / np.linalg.norm(q - c) * .02
+        B.box("steel", (*o, S.z0 + .25), (1, 0), (.11, .11, top - S.z0 - .45), color=rgb("#a9adaf"))
 
 
 def _flat_roof(B, S, top, par, detail, soffit=False):
@@ -334,10 +378,13 @@ def _screen(B, mat, path, z0, z1, color, seed, inside=False):
 
 
 def _entrances(B, S, ea, eb, ln, z):
-    """Подъезды на самой длинной стороне."""
-    if S.shop:
-        return
-    i = int(np.argmax(ln))
+    """Подъезды на длинной стороне, которая смотрит во двор."""
+    long = np.flatnonzero(ln > .8 * ln.max())
+    if S.road is not None:
+        far = shapely.distance(shapely.points((ea[long] + eb[long]) / 2), S.road)
+        i = int(long[np.argmax(far)])
+    else:
+        i = int(np.argmax(ln))
     a, b, l = ea[i], eb[i], ln[i]
     if l < 9:
         return

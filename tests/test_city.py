@@ -16,7 +16,7 @@ def city():
     from citygen.ground import Ground
     from citygen.terrain import build
     L = {}
-    for n in ("building", "building_part", "segment", "infrastructure", "land_use", "land", "water"):
+    for n in ("building", "building_part", "segment", "infrastructure", "land_use", "land", "water", "place"):
         p, g = geo.load(n)
         L[n] = (p, shapely.transform(g, lambda c: c - np.array(C.ORIGIN)))
     T, area = build(), shapely.box(-500, -500, 500, 500)
@@ -77,3 +77,33 @@ def test_props_outside_buildings(city):
     for k, v in placed.items():
         pts = shapely.points([o[0] for o in v], [o[1] for o in v]) if v else []
         assert not np.any(shapely.contains(solid, pts)), k
+
+
+def test_overrides_match_buildings(city):
+    """Каждое ручное исправление находит ровно одно здание."""
+    from citygen.overrides import OVERRIDES
+    ids = {s.id for s in city[4]}
+    for k in OVERRIDES:
+        assert sum(i.startswith(k) for i in ids) == 1, k
+
+
+def test_heights_fit_floors(city):
+    for s in city[4]:
+        if s.p.get("num_floors") and s.min == 0:
+            assert s.h > 2.3 * s.p["num_floors"], s.id
+
+
+def test_site_map(city):
+    """Небо у стен закрыто сильнее, чем на площади; трава не растёт в домах."""
+    from PIL import Image
+    f = C.OUT / "site.webp"
+    if not f.exists():
+        pytest.skip("город не собран")
+    a = np.asarray(Image.open(f)).astype(float) / 255
+    at = lambda x, y: a[int((500 - y) * 2), int((x + 500) * 2)]
+    assert at(15, 12)[0] > .75
+    ring = [at(*c) for s in city[4] if s.h > 12 for c in np.asarray(s.poly.buffer(.8).exterior.coords)[::9]
+            if max(abs(c[0]), abs(c[1])) < 499]
+    assert np.mean([v[0] for v in ring]) < .72
+    assert all(at(p.x, p.y)[2] == 0 for p in (s.poly.representative_point() for s in city[4] if s.min == 0)
+               if max(abs(p.x), abs(p.y)) < 499)

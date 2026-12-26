@@ -114,12 +114,12 @@ def facades():
     f.c[:] = .93
     for i in range(4):
         for j in range(4):
-            f.put(i * 3, j * 2.8, 3, .035, (.5, .49, .47), -.02, tint=.5)
+            f.put(i * 3, j * 2.8, 3, .035, (.42, .41, .39), -.02, tint=.5)
             f.put(i * 3, j * 2.8, .035, 2.8, (.5, .49, .47), -.02, tint=.5)
             w = (1.5, 1.5, 2.0, 1.3)[i]
             f.window(i * 3 + 1.5 - w / 2, j * 2.8 + .85, w, 1.45, r, 3 if w > 1.8 else 2,
                      (.88, .88, .86) if r.random() < .75 else (.45, .33, .22))
-    f.finish("panel", 1, .07)
+    f.finish("panel", 1, .08, .15)
     f = Facade(3.0, 2.8)
     bricks(f)
     for i in range(4):
@@ -230,7 +230,7 @@ def grounds():
     c = col((.155, .235, .070), 1 + blade * .42 + patch * .18)
     c += np.array([.05, .02, 0]) * np.clip(patch, 0, 1)[..., None]
     surface("grass", c, blade * .02, 5)
-    mix = np.clip(patch * 1.6 + mid + .35, 0, 1)[..., None]
+    mix = np.clip(patch * .8 + mid * .8 + .5, 0, 1)[..., None]
     c = c * mix * 1.1 + col((.33, .30, .25), 1 + grain * .25 + mid * .15) * (1 - mix)
     surface("yard", c, blade * .012 * mix[..., 0] + grain * .003, 5)
     # щебень: ячейки Вороного
@@ -257,6 +257,11 @@ def grounds():
     st = np.asarray(Image.fromarray(bark[:, :].astype("float32")).resize((N, N // 5))).repeat(5, 0)[:N]
     st = np.pad(st, ((0, N - st.shape[0]), (0, 0)), mode="wrap")
     surface("bark", col((.30, .27, .235), 1 + st * .45 + grain * .1), st * .015, 2, 512)
+    # берёза: белая кора с тёмными чёрточками
+    b = noise(N, 1.1, 33, 5)
+    dark = np.clip((np.asarray(Image.fromarray(b.astype("float32")).resize((N // 5, N), Image.BILINEAR)
+                               .resize((N, N), Image.BILINEAR)) - .35) * 3, 0, 1)
+    surface("birch", col((.74, .72, .67), (1 + grain * .06 + mid * .08) * (1 - .85 * dark)), dark * -.004, 2, 512)
 
 
 def leaves():
@@ -298,6 +303,8 @@ def leaves():
                       r.uniform(46, 78), r.uniform(26, 42),
                       (int(74 * k + warm), int(108 * k), int(38 * k), 255))
 
+    needle = (46, 78, 46)
+
     def fir(d, r):
         def spray(x, y, a, L, w):
             n = int(L / 7)
@@ -310,14 +317,26 @@ def leaves():
                     ln = w * (1 - t * .55) * r.uniform(.8, 1.1)
                     k = r.uniform(.6, 1.15)
                     d.line([(px, py), (px + ln * np.cos(b), py + ln * np.sin(b))],
-                           fill=(int(46 * k), int(78 * k), int(46 * k), 255), width=8)
+                           fill=tuple(int(v * k) for v in needle) + (255,), width=8)
         spray(S / 2, S * .98, -np.pi / 2, S * .92, 40)
         for t in np.linspace(.06, .85, 10):
             for s in (-1, 1):
                 spray(S / 2, S * (.98 - .92 * t), -np.pi / 2 + s * 1.0, S * .52 * (1 - t * .75), 38)
 
+    # металлическая секция забора 2.5 x 1.7 м
+    im = Image.new("RGBA", (512, 348), (58, 66, 62, 0))
+    d = ImageDraw.Draw(im)
+    ink = (58, 66, 62, 255)
+    for x in range(8, 512, 25):
+        d.rectangle((x, 12, x + 5, 330), fill=ink)
+    for y in (30, 300):
+        d.rectangle((0, y, 512, y + 8), fill=(70, 78, 74, 255))
+    d.rectangle((0, 0, 11, 348), fill=(48, 55, 52, 255))
+    im.resize((512, 256), Image.LANCZOS).save(OUT / "fence.webp", quality=88, method=5, exact=True)
     card("leaf_broad", 41, (74, 104, 40), broad)
     card("leaf_fir", 42, (40, 68, 42), fir)
+    needle = (72, 94, 92)
+    card("leaf_blue", 43, needle, fir)
 
 
 if __name__ == "__main__":

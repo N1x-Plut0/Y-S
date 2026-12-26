@@ -42,14 +42,18 @@ class Ground:
         ip, ig = L["infrastructure"]
         near = shapely.intersects(ig, area)
         park = U([g for p, g, h in zip(ip, ig, near) if h and p["class"] == "parking" and "Polygon" in g.geom_type])
-        walk, dirt, self.cross = [], [], []
+        walk, plain, dirt, self.cross = [], [], [], []
+        centre = shapely.Point(0, 0)
         for p, g in self.seg:
             if p["subtype"] != "road":
                 continue
             if p["subclass"] in ("crosswalk", "cycle_crossing"):
                 self.cross.append(g)
             elif p["class"] in ("footway", "cycleway", "steps", "pedestrian"):
-                walk.append(g.buffer(WALK.get(p["subclass"], 2.4) / 2, cap_style="square"))
+                s = [r["value"] for r in p["road_surface"] or []]
+                # покрытие из данных; если его нет, в центре плитка, дальше асфальт
+                tiled = "paving_stones" in s or (not s and g.distance(centre) < 220)
+                (walk if tiled else plain).append(g.buffer(WALK.get(p["subclass"], 2.4) / 2, cap_style="square"))
             elif p["class"] in ("path", "track"):
                 dirt.append(g.buffer(.9))
         lp, lg = L["land_use"]
@@ -64,7 +68,7 @@ class Ground:
         yards = lu("commercial", "retail", "industrial", "garages", "railway", "construction")
         # порядок = приоритет
         order = [("water", self.water), ("asphalt", U([road, park])), ("gravel", ballast),
-                 ("plaza", lu("pedestrian")), ("paving", U(walk)), ("dirt", U(dirt)),
+                 ("plaza", lu("pedestrian")), ("paving", U(walk)), ("walk", U(plain)), ("dirt", U(dirt)),
                  ("court", lu("pitch", "playground", "track")), ("grass", lu("grass", "park", "flowerbed")),
                  ("asphalt2", yards)]
         used, self.surf = shapely.Polygon(), {}
@@ -75,6 +79,16 @@ class Ground:
         self.surf["yard"] = shapely.difference(area, used, grid_size=.01)
         self.low = self.surf["asphalt"]
         self.road = road
+        # ограждения: разрывы у ворот и там, где проходят дороги и дорожки
+        keep = lambda c: [(p, g) for p, g in zip(ip, ig) if p["class"] == c and g.intersects(area)]
+        gaps = U([g.buffer(2.2) for c in ("gate", "lift_gate") for _, g in keep(c)] + [road, *walk, *plain, *dirt])
+        self.fences = []
+        for c in ("fence", "wall", "hedge"):
+            for p, g in keep(c):
+                g = g.exterior if g.geom_type == "Polygon" else g
+                for q in shapely.get_parts(g.intersection(area).difference(gaps)):
+                    if q.geom_type == "LineString" and q.length > 1.2:
+                        self.fences.append((c, p.get("height") or {"fence": 1.7, "wall": 2.1, "hedge": 1.0}[c], q))
 
     @staticmethod
     def _hidden(p):
@@ -117,6 +131,36 @@ class Ground:
         self._marks(B, box)
         self._rails(B, box)
         self._fountains(B, box, col)
+        self._fences(B, box, col)
+
+    def _fences(self, B, box, col):
+        for kind, h, line in self.fences:
+            for ln in shapely.get_parts(line.intersection(box)):
+                if ln.geom_type != "LineString" or ln.length < .5:
+                    continue
+                p = shapely.get_coordinates(shapely.segmentize(ln, 2.5))
+                a, b = p[:-1], p[1:]
+                f = lambda q, d: np.column_stack([q, self.T.height(q[:, 0], q[:, 1]) + d])
+                quad = np.stack([f(a, 0), f(b, 0), f(b, CURB + h), f(a, CURB + h)], 1)
+                if col is not None:
+                    col.quads("col", quad)
+                    col.quads("col", quad[:, ::-1])
+                l = np.linalg.norm(b - a, axis=1)
+                s = np.concatenate([[0], np.cumsum(l)])
+                if kind == "fence":
+                    u = s / 2.5
+                    o = np.zeros(len(a))
+                    B.quads("fence", quad, np.stack([np.stack([u[:-1], o], -1), np.stack([u[1:], o], -1),
+                                                    np.stack([u[1:], o + 1], -1), np.stack([u[:-1], o + 1], -1)], 1))
+                    continue
+                for x, y, w in zip(a, b, l):
+                    if w < .05: continue
+                    c = (x + y) / 2
+                    z = float(self.T.height(*c))
+                    if kind == "wall":
+                        B.box("concrete", (*c, z - .2), (y - x) / w, (w, .16, h + .3), .2)
+                    else:
+                        B.box("grass", (*c, z), (y - x) / w, (w + .3, .8, h + CURB), .2, color=(.62, .7, .6))
 
     def _strip(self, B, mat, line, half, dz, step=5., uvlen=None, thick=0., color=(1, 1, 1)):
         """Лента вдоль линии на рельефе; thick > 0 добавляет боковины."""

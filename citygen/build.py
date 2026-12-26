@@ -7,14 +7,14 @@ import numpy as np
 import shapely
 
 from . import buildings as Bd
-from . import config as C, geo, person, props
+from . import config as C, geo, person, props, site
 from .ground import Ground
 from .mesh import Builder
 from .terrain import build as build_terrain
 
 TEX = C.OUT / "tex"
 FACADES = ("panel", "brick", "plaster", "office", "siding", "metal", "shop", "blank")
-SURF = ("asphalt", "paving", "plaza", "grass", "yard", "gravel", "sleepers", "bitumen", "roofmetal", "concrete", "bark")
+SURF = ("asphalt", "paving", "plaza", "grass", "yard", "gravel", "sleepers", "bitumen", "roofmetal", "concrete", "bark", "birch")
 
 
 def material(name):
@@ -29,7 +29,7 @@ def material(name):
     vc = nt.nodes.new("ShaderNodeVertexColor")
     vc.layer_name = "Col"
     out = vc.outputs["Color"]
-    f = TEX / (f"{name}.webp" if name.startswith("leaf") else f"{name}_c.webp")
+    f = TEX / (f"{name}.webp" if name.startswith("leaf") or name == "fence" else f"{name}_c.webp")
     bsdf.inputs["Roughness"].default_value = .85
     if f.exists():
         t = nt.nodes.new("ShaderNodeTexImage")
@@ -39,7 +39,7 @@ def material(name):
         nt.links.new(t.outputs["Color"], mul.inputs[0])
         nt.links.new(out, mul.inputs[1])
         out = mul.outputs["Vector"]
-        if name.startswith("leaf"):
+        if name.startswith("leaf") or name == "fence":
             nt.links.new(t.outputs["Alpha"], bsdf.inputs["Alpha"])
         if name in FACADES:  # пролёты и этажи -> доли текстуры 4x4
             uv, mp = nt.nodes.new("ShaderNodeUVMap"), nt.nodes.new("ShaderNodeMapping")
@@ -73,7 +73,7 @@ def export(path, objects):
 
 def layers():
     L = {}
-    for n in ("building", "building_part", "segment", "infrastructure", "land_use", "land", "water"):
+    for n in ("building", "building_part", "segment", "infrastructure", "land_use", "land", "water", "place"):
         p, g = geo.load(n)
         L[n] = (p, shapely.transform(g, lambda c: c - np.array(C.ORIGIN)))
     return L
@@ -121,6 +121,9 @@ def main():
     area = shapely.box(-H, -H, H, H)
     G = Ground(L, T, area)
     S = Bd.specs(L, T, area)
+    streetline = shapely.union_all([g for p, g, w in G.roads if p["class"] not in ("service",)])
+    shapely.prepare(streetline)
+    for s in S: s.road = streetline
     say("частей зданий", len(S))
     manifest = {"origin_utm54n": C.ORIGIN, "tile": C.TILE, "half": H, "tiles": [], "models": {}}
     for tx in range(-H // C.TILE, H // C.TILE):
@@ -170,6 +173,8 @@ def main():
     P = props.place(L, G, T, area, S)
     st = next(g for p, g in zip(*L["building"]) if (p["names"] or {}).get("primary") in Bd.MONUMENTS).centroid
     P["statue"] = [[round(st.x, 2), round(st.y, 2), round(float(T.height(st.x, st.y)) + .12, 3), np.pi / 2, 1]]
+    manifest["site"], manifest["heights"] = site.build(C.OUT / "site.webp", T, G, S, P)
+    say("карта участка")
     (C.OUT / "props.json").write_text(json.dumps(P))
     say({k: len(v) for k, v in P.items()})
     ic = collection("props")
